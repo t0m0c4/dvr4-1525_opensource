@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swann-dvr-studio"
+version = "1.0.0"
+description = "Unified cross-platform Qt 6 desktop app for Swann DVR4-1525 cameras, alarms, storage, exports, clock, and MJPEG web streaming."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6.0",
+    "requests>=2.31.0",
+]
+
+[project.scripts]
+swann-dvr-studio = "swann_dvr.app:main"
+
+[tool.setuptools.packages.find]
+include = ["swann_dvr*"]
+
+[tool.setuptools.package-data]
+swann_dvr = ["assets/*.png", "assets/*.ico"]

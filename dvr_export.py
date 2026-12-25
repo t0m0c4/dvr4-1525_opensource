@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 from xml.sax.saxutils import escape as xml_escape
 import requests
@@ -57,20 +57,28 @@ def _extract_size_bytes(playback_uri: str):
     return None
 
 
-def _format_local(iso_utc: str) -> str:
-    if not iso_utc:
+def _format_local(iso_dvr: str) -> str:
+    """
+    Format a timestamp returned by Swann DVR4-1525 PSIA search results.
+    Firmware V2.2.12 returns DVR local wall-clock time with a literal 'Z' suffix
+    (it does not convert to UTC), so strip the 'Z' and display as-is.
+    """
+    if not iso_dvr:
         return "unknown"
+    cleaned = iso_dvr.strip()
+    if cleaned.endswith(("Z", "z")):
+        cleaned = cleaned[:-1]
     try:
-        dt = datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone()
+        dt = datetime.fromisoformat(cleaned)
         return dt.strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
-        return iso_utc
+        return iso_dvr
 
 
 def search_recordings(session, start_time: str, end_time: str, channel: int):
     """
     Query the DVR for recorded video segments across all pages.
-    start_time / end_time format: 'YYYY-MM-DDTHH:MM:SSZ' (UTC)
+    start_time / end_time format: 'YYYY-MM-DDTHH:MM:SSZ' (DVR local wall-clock time with literal 'Z')
     """
     url = f"{BASE_URL}{SEARCH_PATH}"
     headers = {"Content-Type": "application/xml"}
@@ -238,31 +246,32 @@ def _channel_label(track_id: int) -> str:
 def main():
     args = parse_args()
 
-    local_now = datetime.now().astimezone()
+    local_now = datetime.now()
     target_date = args.date or local_now.date()
     start_clock = args.start or datetime.min.time()
     end_clock = args.end or datetime.max.time().replace(microsecond=0)
 
-    local_start = datetime.combine(target_date, start_clock).astimezone()
-    local_end = datetime.combine(target_date, end_clock).astimezone()
+    local_start = datetime.combine(target_date, start_clock)
+    local_end = datetime.combine(target_date, end_clock)
     if local_start >= local_end:
         print(f"Error: start time ({start_clock}) must be before end time ({end_clock}).")
         sys.exit(1)
 
-    start_time = local_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    end_time = local_end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Swann DVR4-1525 firmware V2.2.12 expects DVR local wall-clock times with a literal 'Z' suffix
+    start_time = local_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_time = local_end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     channels_desc = ", ".join(_channel_label(ch) for ch in args.channel)
     try:
         session = get_auth_session()
         print(
             f"Searching {BASE_URL} [{channels_desc}] for {target_date} "
-            f"{start_clock.strftime('%H:%M:%S')}-{end_clock.strftime('%H:%M:%S')} local "
-            f"({start_time} to {end_time})..."
+            f"{start_clock.strftime('%H:%M:%S')}-{end_clock.strftime('%H:%M:%S')} DVR local..."
         )
         clips = []
         for ch in args.channel:
             clips.extend(search_recordings(session, start_time, end_time, ch))
+        clips.sort(key=lambda c: (c["start"] or "", c["channel"]))
     except requests.exceptions.HTTPError as e:
         print(f"HTTP Error: {e}")
         if e.response is not None and e.response.text:
